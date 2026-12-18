@@ -1,0 +1,17 @@
+{% extends "layout.html" %}
+{% block title %}Home{% endblock %}
+
+{% block content %}
+<div class="flex min-h-[60vh] items-center justify-center">
+  <nav aria-label="Account" class="flex flex-col gap-4 sm:flex-row">
+    <a
+      href="{{ url_for('login_page') }}"
+      class="rounded-md bg-blue-700 px-8 py-3 text-center font-medium text-white transition-colors hover:bg-blue-800 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+    >Login</a>
+    <a
+      href="{{ url_for('register_page') }}"
+      class="rounded-md border border-gray-300 bg-gray-100 px-8 py-3 text-center font-medium text-gray-800 transition-colors hover:bg-gray-200 focus:outline-none focus:ring-2 focus:ring-gray-500 focus:ring-offset-2"
+    >Register</a>
+  </nav>
+</div>
+{% endblock %}
