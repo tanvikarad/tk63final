@@ -1,3 +1,5 @@
+# tests/integration/test_user_auth.py
+
 import pytest
 from uuid import UUID
 import pydantic_core
@@ -35,6 +37,58 @@ def test_user_registration(db_session, fake_user_data):
     assert user.is_active is True
     assert user.is_verified is False
     assert user.verify_password("TestPass123") is True
+
+
+def test_profile_and_password_changes_persist_in_database(db_session):
+    old_password = "SecurePass123!"
+    new_password = "AnotherPass456!"
+    user_data = {
+        "first_name": "Profile",
+        "last_name": "User",
+        "email": "profile.before@example.com",
+        "username": "profile_before",
+        "password": old_password,
+    }
+    user = User.register(db_session, user_data)
+    db_session.commit()
+    user_id = user.id
+
+    user.update_profile(
+        db_session,
+        {"username": "profile_after", "email": "profile.after@example.com"},
+    )
+    user.change_password(old_password, new_password)
+    db_session.commit()
+
+    updated_user = db_session.query(User).filter_by(id=user_id).one()
+    assert updated_user.username == "profile_after"
+    assert updated_user.email == "profile.after@example.com"
+    assert updated_user.verify_password(new_password)
+    assert not updated_user.verify_password(old_password)
+    assert User.authenticate(db_session, "profile_after", old_password) is None
+    assert User.authenticate(db_session, "profile_after", new_password) is not None
+
+
+def test_profile_update_rejects_another_users_username(db_session):
+    existing = User(
+        first_name="Existing",
+        last_name="User",
+        email="existing.profile@example.com",
+        username="existing_profile",
+        password="not-a-login-hash",
+    )
+    user = User(
+        first_name="Other",
+        last_name="User",
+        email="other.profile@example.com",
+        username="other_profile",
+        password="not-a-login-hash",
+    )
+    db_session.add_all([existing, user])
+    db_session.commit()
+
+    with pytest.raises(ValueError, match="Username or email already exists"):
+        user.update_profile(db_session, {"username": existing.username})
 
 def test_duplicate_user_registration(db_session):
     """Test registration with duplicate email/username"""

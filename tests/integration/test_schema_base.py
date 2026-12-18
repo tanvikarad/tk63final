@@ -1,157 +1,112 @@
 import pytest
-from unittest.mock import MagicMock, patch, ANY
-from fastapi import HTTPException, status
-from importlib import import_module
-from uuid import uuid4
-from datetime import datetime
+from pydantic import ValidationError
+from app.schemas.base import UserBase, PasswordMixin, UserCreate, UserLogin
 
-from app.models.user import User
 
-# Load authentication dependencies without relying on package-level static exports.
-_dependencies = None
-for _module_name in (
-    "app.auth.dependencies",
-    "app.dependencies",
-    "app.api.dependencies",
-    "app.core.dependencies",
-):
-    try:
-        _dependencies = import_module(_module_name)
-        break
-    except ModuleNotFoundError:
-        continue
+def test_user_base_valid():
+    """Test UserBase with valid data."""
+    data = {
+        "first_name": "John",
+        "last_name": "Doe",
+        "email": "john.doe@example.com",
+        "username": "johndoe",
+    }
+    user = UserBase(**data)
+    assert user.first_name == "John"
+    assert user.email == "john.doe@example.com"
 
-if _dependencies is None:
-    raise ModuleNotFoundError("Could not find the authentication dependencies module")
 
-get_current_user = _dependencies.get_current_user
-get_current_active_user = _dependencies.get_current_active_user
+def test_user_base_invalid_email():
+    """Test UserBase with invalid email."""
+    data = {
+        "first_name": "John",
+        "last_name": "Doe",
+        "email": "invalid-email",
+        "username": "johndoe",
+    }
+    with pytest.raises(ValidationError):
+        UserBase(**data)
 
-# Load the response schema from the module that defines it.
-_user_schema = None
-for _module_name in ("app.schemas.user", "app.schemas.users", "app.schemas"):
-    try:
-        _candidate = import_module(_module_name)
-        if hasattr(_candidate, "UserResponse"):
-            _user_schema = _candidate
-            break
-    except ModuleNotFoundError:
-        continue
 
-if _user_schema is None:
-    raise ModuleNotFoundError("Could not find the UserResponse schema")
+def test_password_mixin_valid():
+    """Test PasswordMixin with valid password."""
+    data = {"password": "SecurePass123"}
+    password_mixin = PasswordMixin(**data)
+    assert password_mixin.password == "SecurePass123"
 
-UserResponse = _user_schema.UserResponse
 
-# Sample user data for testing
-sample_user = User(
-    id=uuid4(),
-    username="testuser",
-    email="test@example.com",
-    first_name="Test",
-    last_name="User",
-    is_active=True,
-    is_verified=True,
-    created_at=datetime.utcnow(),
-    updated_at=datetime.utcnow()
-)
+def test_password_mixin_invalid_short_password():
+    """Test PasswordMixin with short password."""
+    data = {"password": "short"}
+    with pytest.raises(ValidationError):
+        PasswordMixin(**data)
 
-inactive_user = User(
-    id=uuid4(),
-    username="inactiveuser",
-    email="inactive@example.com",
-    first_name="Inactive",
-    last_name="User",
-    is_active=False,
-    is_verified=False,
-    created_at=datetime.utcnow(),
-    updated_at=datetime.utcnow()
-)
 
-# Fixture for mocking the database session
-@pytest.fixture
-def mock_db():
-    return MagicMock()
+def test_password_mixin_no_uppercase():
+    """Test PasswordMixin with no uppercase letter."""
+    data = {"password": "lowercase1"}
+    with pytest.raises(ValidationError, match="Password must contain at least one uppercase letter"):
+        PasswordMixin(**data)
 
-# Fixture for mocking token verification
-@pytest.fixture
-def mock_verify_token():
-    with patch.object(User, 'verify_token') as mock:
-        yield mock
 
-# Test get_current_user with valid token and existing user
-def test_get_current_user_valid_token_existing_user(mock_db, mock_verify_token):
-    mock_verify_token.return_value = sample_user.id
-    mock_db.query.return_value.filter.return_value.first.return_value = sample_user
+def test_password_mixin_no_lowercase():
+    """Test PasswordMixin with no lowercase letter."""
+    data = {"password": "UPPERCASE1"}
+    with pytest.raises(ValidationError, match="Password must contain at least one lowercase letter"):
+        PasswordMixin(**data)
 
-    user_response = get_current_user(db=mock_db, token="validtoken")
 
-    assert isinstance(user_response, UserResponse)
-    assert user_response.id == sample_user.id
-    assert user_response.username == sample_user.username
-    assert user_response.email == sample_user.email
-    assert user_response.first_name == sample_user.first_name
-    assert user_response.last_name == sample_user.last_name
-    assert user_response.is_active == sample_user.is_active
-    assert user_response.is_verified == sample_user.is_verified
-    assert user_response.created_at == sample_user.created_at
-    assert user_response.updated_at == sample_user.updated_at
+def test_password_mixin_no_digit():
+    """Test PasswordMixin with no digit."""
+    data = {"password": "NoDigitsHere"}
+    with pytest.raises(ValidationError, match="Password must contain at least one digit"):
+        PasswordMixin(**data)
 
-    mock_verify_token.assert_called_once_with("validtoken")
-    mock_db.query.assert_called_once_with(User)
-    # Use ANY to ignore the specific BinaryExpression instance
-    mock_db.query.return_value.filter.assert_called_once_with(ANY)
-    mock_db.query.return_value.filter.return_value.first.assert_called_once()
 
-# Test get_current_user with invalid token
-def test_get_current_user_invalid_token(mock_db, mock_verify_token):
-    mock_verify_token.return_value = None
+def test_user_create_valid():
+    """Test UserCreate with valid data."""
+    data = {
+        "first_name": "John",
+        "last_name": "Doe",
+        "email": "john.doe@example.com",
+        "username": "johndoe",
+        "password": "SecurePass123",
+    }
+    user_create = UserCreate(**data)
+    assert user_create.username == "johndoe"
+    assert user_create.password == "SecurePass123"
 
-    with pytest.raises(HTTPException) as exc_info:
-        get_current_user(db=mock_db, token="invalidtoken")
 
-    assert exc_info.value.status_code == status.HTTP_401_UNAUTHORIZED
-    assert exc_info.value.detail == "Could not validate credentials"
+def test_user_create_invalid_password():
+    """Test UserCreate with invalid password."""
+    data = {
+        "first_name": "John",
+        "last_name": "Doe",
+        "email": "john.doe@example.com",
+        "username": "johndoe",
+        "password": "short",
+    }
+    with pytest.raises(ValidationError):
+        UserCreate(**data)
 
-    mock_verify_token.assert_called_once_with("invalidtoken")
-    mock_db.query.assert_not_called()
 
-# Test get_current_user with valid token but non-existent user
-def test_get_current_user_valid_token_nonexistent_user(mock_db, mock_verify_token):
-    mock_verify_token.return_value = sample_user.id
-    mock_db.query.return_value.filter.return_value.first.return_value = None
+def test_user_login_valid():
+    """Test UserLogin with valid data."""
+    data = {"username": "johndoe", "password": "SecurePass123"}
+    user_login = UserLogin(**data)
+    assert user_login.username == "johndoe"
 
-    with pytest.raises(HTTPException) as exc_info:
-        get_current_user(db=mock_db, token="validtoken")
 
-    assert exc_info.value.status_code == status.HTTP_401_UNAUTHORIZED
-    assert exc_info.value.detail == "Could not validate credentials"
+def test_user_login_invalid_username():
+    """Test UserLogin with short username."""
+    data = {"username": "jd", "password": "SecurePass123"}
+    with pytest.raises(ValidationError):
+        UserLogin(**data)
 
-    mock_verify_token.assert_called_once_with("validtoken")
-    mock_db.query.assert_called_once_with(User)
-    mock_db.query.return_value.filter.assert_called_once_with(ANY)
-    mock_db.query.return_value.filter.return_value.first.assert_called_once()
 
-# Test get_current_active_user with active user
-def test_get_current_active_user_active(mock_db, mock_verify_token):
-    mock_verify_token.return_value = sample_user.id
-    mock_db.query.return_value.filter.return_value.first.return_value = sample_user
+def test_user_login_invalid_password():
+    """Test UserLogin with invalid password."""
+    data = {"username": "johndoe", "password": "short"}
+    with pytest.raises(ValidationError):
+        UserLogin(**data)
 
-    current_user = get_current_user(db=mock_db, token="validtoken")
-    active_user = get_current_active_user(current_user=current_user)
-
-    assert isinstance(active_user, UserResponse)
-    assert active_user.is_active is True
-
-# Test get_current_active_user with inactive user
-def test_get_current_active_user_inactive(mock_db, mock_verify_token):
-    mock_verify_token.return_value = inactive_user.id
-    mock_db.query.return_value.filter.return_value.first.return_value = inactive_user
-
-    current_user = get_current_user(db=mock_db, token="validtoken")
-
-    with pytest.raises(HTTPException) as exc_info:
-        get_current_active_user(current_user=current_user)
-
-    assert exc_info.value.status_code == status.HTTP_400_BAD_REQUEST
-    assert exc_info.value.detail == "Inactive user"

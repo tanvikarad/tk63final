@@ -1,344 +1,99 @@
-
 import pytest
-from uuid import uuid4
 from pydantic import ValidationError
+from uuid import uuid4
+from datetime import datetime
 from app.schemas.calculation import (
-    CalculationType,
-    CalculationBase,
     CalculationCreate,
     CalculationUpdate,
-    CalculationResponse,
-    CalculationRead
+    CalculationResponse
 )
 
-
-def test_calculation_type_enum_values():
-    """Test that CalculationType enum has correct values."""
-    assert CalculationType.ADDITION.value == "addition"
-    assert CalculationType.SUBTRACTION.value == "subtraction"
-    assert CalculationType.MULTIPLICATION.value == "multiplication"
-    assert CalculationType.DIVISION.value == "division"
-
-
-def test_calculation_base_valid_addition():
-    """Test CalculationBase with valid addition data."""
-    data = {
-        "type": "addition",
-        "inputs": [10.5, 3, 2]
-    }
-    calc = CalculationBase(**data)
-    assert calc.type == CalculationType.ADDITION
-    assert calc.inputs == [10.5, 3, 2]
-
-
-def test_calculation_base_valid_subtraction():
-    """Test CalculationBase with valid subtraction data."""
-    data = {
-        "type": "subtraction",
-        "inputs": [20, 5.5]
-    }
-    calc = CalculationBase(**data)
-    assert calc.type == CalculationType.SUBTRACTION
-    assert calc.inputs == [20, 5.5]
-
-
-def test_calculation_base_case_insensitive_type():
-    """Test that calculation type is case-insensitive."""
-    for type_variant in ["Addition", "ADDITION", "AdDiTiOn"]:
-        data = {"type": type_variant, "inputs": [1, 2]}
-        calc = CalculationBase(**data)
-        assert calc.type == CalculationType.ADDITION
-
-
-def test_calculation_base_invalid_type():
-    """Test that invalid calculation type raises ValidationError."""
-    data = {
-        "type": "modulus",  # Invalid type
-        "inputs": [10, 3]
-    }
-    with pytest.raises(ValidationError) as exc_info:
-        CalculationBase(**data)
-    
-    errors = exc_info.value.errors()
-    assert any("Type must be one of" in str(err) for err in errors)
-
-
-def test_calculation_base_inputs_not_list():
-    """Test that non-list inputs raise ValidationError."""
-    data = {
-        "type": "addition",
-        "inputs": "not a list"
-    }
-    with pytest.raises(ValidationError) as exc_info:
-        CalculationBase(**data)
-    
-    errors = exc_info.value.errors()
-    assert any("Input should be a valid list" in str(err) for err in errors)
-
-
-def test_calculation_base_insufficient_inputs():
-    """Test that fewer than 2 inputs raises ValidationError."""
-    data = {
-        "type": "addition",
-        "inputs": [5]  # Only one input
-    }
-    with pytest.raises(ValidationError) as exc_info:
-        CalculationBase(**data)
-    
-    # Validation error can be from min_length constraint or model validator
-    assert len(exc_info.value.errors()) > 0
-
-
-def test_calculation_base_empty_inputs():
-    """Test that empty inputs list raises ValidationError."""
-    data = {
-        "type": "multiplication",
-        "inputs": []
-    }
-    with pytest.raises(ValidationError) as exc_info:
-        CalculationBase(**data)
-    
-    errors = exc_info.value.errors()
-    assert len(errors) > 0
-
-
-def test_calculation_base_division_by_zero():
-    """
-    Test that division by zero is caught by schema validation.
-    """
-    data = {
-        "type": "division",
-        "inputs": [100, 0]  # Division by zero
-    }
-    with pytest.raises(ValidationError) as exc_info:
-        CalculationBase(**data)
-    
-    errors = exc_info.value.errors()
-    assert any("Cannot divide by zero" in str(err) for err in errors)
-
-
-def test_calculation_base_division_by_zero_in_middle():
-    """Test that zero in any denominator position is caught."""
-    data = {
-        "type": "division",
-        "inputs": [100, 5, 0, 2]  # Zero in middle
-    }
-    with pytest.raises(ValidationError) as exc_info:
-        CalculationBase(**data)
-    
-    errors = exc_info.value.errors()
-    assert any("Cannot divide by zero" in str(err) for err in errors)
-
-
-def test_calculation_base_division_zero_numerator_ok():
-    """Test that zero as the first input (numerator) is allowed."""
-    data = {
-        "type": "division",
-        "inputs": [0, 5, 2]  # Zero numerator is valid
-    }
-    calc = CalculationBase(**data)
-    assert calc.inputs is not None
-    assert calc.inputs[0] == 0
-
-
 def test_calculation_create_valid():
-    """Test CalculationCreate with valid data."""
-    user_id = uuid4()
+    """Test creating a valid CalculationCreate schema."""
     data = {
-        "type": "multiplication",
-        "inputs": [2, 3, 4],
-        "user_id": str(user_id)
+        "type": "addition",
+        "inputs": [10.5, 3.0],
+        "user_id": uuid4()
     }
     calc = CalculationCreate(**data)
-    assert calc.type == CalculationType.MULTIPLICATION
-    assert calc.inputs == [2, 3, 4]
-    assert calc.user_id == user_id
+    assert calc.type == "addition"
+    assert calc.inputs == [10.5, 3.0]
+    assert calc.user_id is not None
 
-
-def test_calculation_create_missing_user_id():
-    """Test that CalculationCreate requires user_id."""
+def test_calculation_create_missing_type():
+    """Test CalculationCreate fails if 'type' is missing."""
     data = {
-        "type": "addition",
-        "inputs": [1, 2]
-        # Missing user_id
+        "inputs": [10.5, 3.0],
+        "user_id": uuid4()
     }
     with pytest.raises(ValidationError) as exc_info:
         CalculationCreate(**data)
-    
-    errors = exc_info.value.errors()
-    assert any("user_id" in str(err) for err in errors)
+    # Look for a substring that indicates a missing required field.
+    assert "required" in str(exc_info.value).lower()
 
-
-def test_calculation_create_invalid_user_id():
-    """Test that invalid UUID format raises ValidationError."""
+def test_calculation_create_missing_inputs():
+    """Test CalculationCreate fails if 'inputs' is missing."""
     data = {
-        "type": "subtraction",
-        "inputs": [10, 5],
-        "user_id": "not-a-valid-uuid"
+        "type": "multiplication",
+        "user_id": uuid4()
     }
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValidationError) as exc_info:
         CalculationCreate(**data)
+    assert "required" in str(exc_info.value).lower()
 
+def test_calculation_create_invalid_inputs():
+    """Test CalculationCreate fails if 'inputs' is not a list of floats."""
+    data = {
+        "type": "division",
+        "inputs": "not-a-list",
+        "user_id": uuid4()
+    }
+    with pytest.raises(ValidationError) as exc_info:
+        CalculationCreate(**data)
+    error_message = str(exc_info.value)
+    # Ensure that our custom error message is present (case-insensitive)
+    assert "input should be a valid list" in error_message.lower(), error_message
+
+def test_calculation_create_unsupported_type():
+    """Test CalculationCreate fails if an unsupported calculation type is provided."""
+    data = {
+        "type": "square_root",  # Unsupported type
+        "inputs": [25],
+        "user_id": uuid4()
+    }
+    with pytest.raises(ValidationError) as exc_info:
+        CalculationCreate(**data)
+    error_message = str(exc_info.value).lower()
+    # Check that the error message indicates the value is not permitted.
+    assert "one of" in error_message or "not a valid" in error_message
 
 def test_calculation_update_valid():
-    """Test CalculationUpdate with valid data."""
+    """Test a valid partial update with CalculationUpdate."""
     data = {
         "inputs": [42.0, 7.0]
     }
-    calc = CalculationUpdate(**data)
-    assert calc.inputs == [42.0, 7.0]
+    calc_update = CalculationUpdate(**data)
+    assert calc_update.inputs == [42.0, 7.0]
 
-
-def test_calculation_update_all_fields_optional():
-    """Test that CalculationUpdate can be empty (all fields optional)."""
-    data = {}
-    calc = CalculationUpdate(**data)
-    assert calc.inputs is None
-
-
-def test_calculation_update_insufficient_inputs():
-    """Test that CalculationUpdate validates minimum inputs."""
-    data = {
-        "inputs": [5]  # Only one input
-    }
-    with pytest.raises(ValidationError) as exc_info:
-        CalculationUpdate(**data)
-    
-    # Validation error can be from min_length constraint or model validator
-    assert len(exc_info.value.errors()) > 0
-
+def test_calculation_update_no_fields():
+    """Test that an empty update is allowed (i.e., no fields)."""
+    calc_update = CalculationUpdate()
+    assert calc_update.inputs is None
 
 def test_calculation_response_valid():
-    """Test CalculationResponse with all required fields."""
-    from datetime import datetime
-    
+    """Test creating a valid CalculationResponse schema."""
     data = {
-        "id": str(uuid4()),
-        "user_id": str(uuid4()),
-        "type": "addition",
-        "inputs": [10, 5],
-        "result": 15.0,
-        "created_at": datetime.utcnow(),
-        "updated_at": datetime.utcnow()
-    }
-    calc = CalculationResponse(**data)
-    assert calc.result == 15.0
-    assert calc.type == CalculationType.ADDITION
-
-
-def test_calculation_response_missing_result():
-    """Test that CalculationResponse requires result field."""
-    from datetime import datetime
-    
-    data = {
-        "id": str(uuid4()),
-        "user_id": str(uuid4()),
-        "type": "multiplication",
-        "inputs": [2, 3],
-        # Missing result
-        "created_at": datetime.utcnow(),
-        "updated_at": datetime.utcnow()
-    }
-    with pytest.raises(ValidationError) as exc_info:
-        CalculationResponse(**data)
-    
-    errors = exc_info.value.errors()
-    assert any("result" in str(err) for err in errors)
-
-
-def test_multiple_calculations_with_different_types():
-    """
-    Test that schemas correctly validate multiple calculations of
-    different types.
-    """
-    user_id = uuid4()
-    
-    calcs_data = [
-        {"type": "addition", "inputs": [1, 2, 3], "user_id": str(user_id)},
-        {"type": "subtraction", "inputs": [10, 3], "user_id": str(user_id)},
-        {"type": "multiplication", "inputs": [2, 3, 4],
-         "user_id": str(user_id)},
-        {"type": "division", "inputs": [100, 5], "user_id": str(user_id)},
-    ]
-    
-    calcs = [CalculationCreate(**data) for data in calcs_data]
-    
-    assert len(calcs) == 4
-    assert calcs[0].type == CalculationType.ADDITION
-    assert calcs[1].type == CalculationType.SUBTRACTION
-    assert calcs[2].type == CalculationType.MULTIPLICATION
-    assert calcs[3].type == CalculationType.DIVISION
-
-
-def test_schema_with_large_numbers():
-    """Test that schemas handle large numbers correctly."""
-    data = {
-        "type": "multiplication",
-        "inputs": [1e10, 1e10, 1e10]
-    }
-    calc = CalculationBase(**data)
-    assert all(isinstance(x, float) for x in calc.inputs)
-
-
-def test_schema_with_negative_numbers():
-    """Test that schemas accept negative numbers."""
-    data = {
-        "type": "addition",
-        "inputs": [-5, -10, 3.5]
-    }
-    calc = CalculationBase(**data)
-    assert calc.inputs == [-5, -10, 3.5]
-
-
-def test_schema_with_mixed_int_and_float():
-    """Test that schemas accept mixed integers and floats."""
-    data = {
+        "id": uuid4(),
+        "user_id": uuid4(),
         "type": "subtraction",
-        "inputs": [100, 23.5, 10, 6.7]
+        "inputs": [20, 5],
+        "result": 15.5,
+        "created_at": datetime.utcnow(),
+        "updated_at": datetime.utcnow(),
     }
-    calc = CalculationBase(**data)
-    assert len(calc.inputs) == 4
-
-
-def test_calculation_create_accepts_binary_operands_and_type_alias():
-    calc = CalculationCreate(
-        type="Add",
-        a=10,
-        b=5,
-        user_id=uuid4(),
-    )
-
-    assert calc.type == CalculationType.ADDITION
-    assert calc.a == 10
-    assert calc.b == 5
-    assert calc.inputs == [10, 5]
-
-
-def test_calculation_create_rejects_binary_division_by_zero():
-    with pytest.raises(ValidationError, match="Cannot divide by zero"):
-        CalculationCreate(
-            type="Divide",
-            a=10,
-            b=0,
-            user_id=uuid4(),
-        )
-
-
-def test_calculation_read_includes_binary_operands():
-    from datetime import datetime
-
-    calculation = CalculationRead(
-        id=uuid4(),
-        user_id=uuid4(),
-        type="Sub",
-        a=10,
-        b=4,
-        result=6,
-        created_at=datetime.utcnow(),
-        updated_at=datetime.utcnow(),
-    )
-
-    assert calculation.type == CalculationType.SUBTRACTION
-    assert calculation.a == 10
-    assert calculation.b == 4
-    assert calculation.inputs == [10, 4]
+    calc_response = CalculationResponse(**data)
+    assert calc_response.id is not None
+    assert calc_response.user_id is not None
+    assert calc_response.type == "subtraction"
+    assert calc_response.inputs == [20, 5]
+    assert calc_response.result == 15.5

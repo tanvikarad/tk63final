@@ -2,6 +2,8 @@
 
 import pytest  # Import the pytest framework for writing and running tests
 from playwright.sync_api import expect
+from uuid import uuid4
+import requests
 
 # The following decorators and functions define E2E tests for the FastAPI calculator application.
 
@@ -72,3 +74,68 @@ def test_calculator_divide_by_zero(page, fastapi_server):
     # "Error: Cannot divide by zero!". This verifies that the application handles division by zero
     # gracefully and displays the correct error message to the user.
     expect(page.locator('#result')).to_have_text('Error: Cannot divide by zero!')
+
+
+@pytest.mark.e2e
+def test_profile_password_change_and_relogin(page, fastapi_server):
+    base_url = fastapi_server.rstrip("/")
+    suffix = uuid4().hex[:10]
+    original_username = f"profile_{suffix}"
+    updated_username = f"updated_{suffix}"
+    old_password = "SecurePass123!"
+    new_password = "AnotherPass456!"
+    user_data = {
+        "first_name": "Profile",
+        "last_name": "Test",
+        "email": f"profile_{suffix}@example.com",
+        "username": original_username,
+        "password": old_password,
+        "confirm_password": old_password,
+    }
+
+    page.goto(f"{base_url}/register")
+    page.fill("#username", original_username)
+    page.fill("#email", user_data["email"])
+    page.fill("#first_name", user_data["first_name"])
+    page.fill("#last_name", user_data["last_name"])
+    page.fill("#password", "SecurePass123")
+    page.fill("#confirm_password", "SecurePass123")
+    page.locator('#registrationForm button[type="submit"]').click()
+    expect(page.locator("#errorMessage")).to_have_text("Password needs a special character.")
+
+    page.fill("#password", old_password)
+    page.fill("#confirm_password", old_password)
+    page.locator('#registrationForm button[type="submit"]').click()
+    page.wait_for_url("**/login")
+
+    page.fill("#username", original_username)
+    page.fill("#password", old_password)
+    page.locator('#loginForm button[type="submit"]').click()
+    page.wait_for_url("**/dashboard")
+
+    page.get_by_role("link", name="Profile").click()
+    page.wait_for_url("**/profile")
+    expect(page.get_by_role("heading", name="Profile settings")).to_be_visible()
+    page.fill("#profileUsername", updated_username)
+    page.fill("#profileEmail", f"updated_{suffix}@example.com")
+    page.locator('#profileForm button[type="submit"]').click()
+    expect(page.locator("#profileMessage")).to_have_text("Profile updated successfully")
+
+    page.fill("#currentPassword", old_password)
+    page.fill("#newPassword", new_password)
+    page.fill("#confirmNewPassword", new_password)
+    page.locator('#passwordForm button[type="submit"]').click()
+    page.wait_for_url("**/login?password_changed=1")
+    expect(page.locator("#successMessage")).to_contain_text("Password changed successfully")
+
+    old_login = requests.post(
+        f"{base_url}/auth/login",
+        json={"username": updated_username, "password": old_password},
+    )
+    assert old_login.status_code == 401
+
+    page.fill("#username", updated_username)
+    page.fill("#password", new_password)
+    page.locator('#loginForm button[type="submit"]').click()
+    page.wait_for_url("**/dashboard")
+    expect(page.locator("#layoutUserWelcome")).to_contain_text(updated_username)
