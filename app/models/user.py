@@ -1,167 +1,340 @@
-from datetime import datetime, timedelta, timezone
-import os
-import uuid
+# app/models/user.py
+"""
+User Model Module
 
-import bcrypt
-from jose import jwt
-from sqlalchemy import Column, String, DateTime, Boolean
-from sqlalchemy.dialects.postgresql import UUID
+This module defines the User model for the application, handling:
+- User authentication
+- Password hashing
+- Token generation and validation
+- User registration
+
+The User model is designed to follow security best practices:
+- Secure password hashing
+- JWT-based authentication
+- Account status tracking
+- Timezone-aware timestamps
+"""
+
+import uuid
+from datetime import datetime, timezone, timedelta
+from sqlalchemy import Column, String, Boolean, DateTime, or_
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import relationship
+from app.core.config import get_settings
 from app.database import Base
+from app.models.calculation import Calculation
+
+settings = get_settings()
+
+def utcnow():
+    """
+    Helper function to get current UTC datetime with timezone information.
+    
+    Using timezone-aware datetimes prevents issues with timezone
+    differences and daylight saving time changes.
+    
+    Returns:
+        datetime: Current UTC time with timezone info
+    """
+    return datetime.now(timezone.utc)
 
 
 def hash_password(password: str) -> str:
-    return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+    """Hash a password with the application's password utility."""
+    from app.auth.jwt import get_password_hash
+    return get_password_hash(password)
 
 
-def verify_password(password_hash: str, password: str) -> bool:
-    try:
-        return bcrypt.checkpw(password.encode("utf-8"), password_hash.encode("utf-8"))
-    except (TypeError, ValueError):
-        return False
-
+def verify_password(plain_password: str, hashed_password: str) -> bool:
+    """Verify a password against the application's password hash."""
+    from app.auth.jwt import verify_password as verify_password_hash
+    return verify_password_hash(plain_password, hashed_password)
 
 class User(Base):
-    __tablename__ = 'users'
-
-    id = Column(
-        UUID(as_uuid=True),
-        primary_key=True,
-        default=uuid.uuid4,
-        nullable=False
-    )
-
-    username = Column(
-        String(50),
-        unique=True,
-        nullable=False,
-        index=True
-    )
-
-    first_name = Column(String(50), nullable=True)
-    last_name = Column(String(50), nullable=True)
-
-    email = Column(
-        String(100),
-        unique=True,
-        nullable=False,
-        index=True
-    )
-
-    password_hash = Column(String(255), nullable=True)
-    is_active = Column(Boolean, default=True, nullable=False)
-    is_verified = Column(Boolean, default=False, nullable=False)
-    last_login = Column(DateTime, nullable=True)
-
-    created_at = Column(
-        DateTime,
-        default=datetime.utcnow,
-        nullable=False
-    )
-
-    updated_at = Column(
-        DateTime,
-        default=datetime.utcnow,
-        onupdate=datetime.utcnow,
-        nullable=False
-    )
-
-
-    calculations = relationship(
-        "Calculation",
-        back_populates="user",
-        cascade="all, delete-orphan"
-    )
-
-    def __init__(self, *args, password=None, password_hash=None, **kwargs):
+    """
+    User model with authentication and token management capabilities.
+    
+    This model represents a user in the system and provides methods for:
+    - User registration and validation
+    - Password hashing and verification
+    - JWT token generation
+    - Authentication
+    
+    It follows the Active Record pattern, where the model encapsulates
+    both data and behavior related to users.
+    """
+    
+    __tablename__ = "users"
+    
+    # Primary key and identifying fields
+    id = Column(PG_UUID(as_uuid=True), 
+                primary_key=True, 
+                default=uuid.uuid4,  # Auto-generate UUIDs
+                unique=True, 
+                index=True)          # Index for faster lookups
+    
+    username = Column(String(50), 
+                      unique=True,    # Prevent duplicate usernames 
+                      nullable=False, 
+                      index=True)     # Index for faster lookups and login
+    
+    email = Column(String, 
+                   unique=True,       # Prevent duplicate emails
+                   nullable=False, 
+                   index=True)        # Index for faster lookups and login
+    
+    password = Column(String, 
+                      nullable=False) # Stored as hashed, not plaintext
+    
+    # Personal information
+    first_name = Column(String(50), nullable=False)
+    last_name = Column(String(50), nullable=False)
+    
+    # Status flags for account management
+    is_active = Column(Boolean, 
+                       default=True)  # For disabling accounts without deletion
+    
+    is_verified = Column(Boolean, 
+                         default=False) # For email verification status
+    
+    # Timestamps - All timezone-aware
+    created_at = Column(DateTime(timezone=True), 
+                        default=utcnow, 
+                        nullable=False)
+    
+    updated_at = Column(DateTime(timezone=True), 
+                        default=utcnow, 
+                        onupdate=utcnow,  # Auto-update on record changes
+                        nullable=False)
+    
+    last_login = Column(DateTime(timezone=True), 
+                        nullable=True)  # Track login activity
+    
+    # Relationships - one-to-many with Calculation model
+    calculations = relationship("Calculation", 
+                               back_populates="user", 
+                               cascade="all, delete-orphan")  # Delete user's calculations when user is deleted
+    
+    def __init__(self, *args, **kwargs):
+        """Initialize a new user, handling password hashing if provided."""
+        if "hashed_password" in kwargs:
+            kwargs["password"] = kwargs.pop("hashed_password")
+        if "password_hash" in kwargs:
+            kwargs["password"] = kwargs.pop("password_hash")
         super().__init__(*args, **kwargs)
-        if password_hash:
-            self.password_hash = password_hash
-        elif password:
-            if password.startswith("$2"):
-                self.password_hash = password
-            else:
-                self.password_hash = hash_password(password)
-        if "is_active" not in kwargs:
-            self.is_active = True
-        if "is_verified" not in kwargs:
-            self.is_verified = False
+
+    def __str__(self):
+        """String representation of the user."""
+        return f"<User(name={self.first_name} {self.last_name}, email={self.email})>"
+
+    def update(self, **kwargs):
+        """
+        Update user attributes and ensure updated_at is refreshed.
+        
+        Args:
+            **kwargs: Attributes to update
+            
+        Returns:
+            User: The updated user instance
+        """
+        for key, value in kwargs.items():
+            setattr(self, key, value)
+        self.updated_at = utcnow()
+        return self
+
+    def update_profile(self, db, profile_data: dict):
+        """Update profile fields while checking unique usernames and emails."""
+        updates = {key: value for key, value in profile_data.items() if value is not None}
+        unique_conditions = [
+            getattr(type(self), field) == updates[field]
+            for field in ("username", "email")
+            if field in updates
+        ]
+        if unique_conditions:
+            existing_user = db.query(type(self)).filter(
+                type(self).id != self.id,
+                or_(*unique_conditions),
+            ).first()
+            if existing_user:
+                raise ValueError("Username or email already exists")
+
+        return self.update(**updates)
+
+    def change_password(self, current_password: str, new_password: str):
+        """Verify the current password and save a hash of the new password."""
+        if not self.verify_password(current_password):
+            raise ValueError("Current password is incorrect")
+        if current_password == new_password:
+            raise ValueError("New password must be different from current password")
+
+        self.password = self.hash_password(new_password)
+        self.updated_at = utcnow()
 
     @property
-    def password(self):
-        return self.password_hash
+    def hashed_password(self):
+        """Return the stored hashed password."""
+        return self.password
 
-    @password.setter
-    def password(self, value):
-        self.password_hash = hash_password(value) if value else None
+    @property
+    def password_hash(self):
+        """Compatibility alias for the stored password hash."""
+        return self.password
 
-    @staticmethod
-    def hash_password(password: str) -> str:
-        return hash_password(password)
-
-    def verify_password(self, password: str) -> bool:
-        return bool(self.password_hash and verify_password(self.password_hash, password))
+    def verify_password(self, plain_password: str) -> bool:
+        """
+        Verify a plain-text password against this user's stored hashed password.
+        
+        Args:
+            plain_password: The plain-text password to verify
+            
+        Returns:
+            bool: True if password matches, False otherwise
+        """
+        from app.auth.jwt import verify_password
+        return verify_password(plain_password, self.password)
 
     @classmethod
-    def register(cls, db, data):
-        password = data.get("password")
+    def hash_password(cls, password: str) -> str:
+        """
+        Hash a plain-text password using the application's password hashing utility.
+        
+        Args:
+            password: The plain-text password to hash
+            
+        Returns:
+            str: The hashed password
+        """
+        from app.auth.jwt import get_password_hash
+        return get_password_hash(password)
+
+    @classmethod
+    def register(cls, db, user_data: dict):
+        """
+        Register a new user.
+
+        Args:
+            db: SQLAlchemy database session
+            user_data: Dictionary containing user registration data
+            
+        Returns:
+            User: The newly created user instance
+            
+        Raises:
+            ValueError: If password is invalid or username/email already exists
+        """
+        password = user_data.get("password")
         if not password or len(password) < 6:
             raise ValueError("Password must be at least 6 characters long")
-
-        existing = db.query(cls).filter(
-            (cls.username == data.get("username")) | (cls.email == data.get("email"))
+        
+        # Check for duplicate email or username
+        existing_user = db.query(cls).filter(
+            or_(cls.email == user_data["email"], cls.username == user_data["username"])
         ).first()
-        if existing:
+        if existing_user:
             raise ValueError("Username or email already exists")
-
+        
+        # Create new user instance
+        hashed_password = cls.hash_password(password)
         user = cls(
-            username=data.get("username"),
-            email=data.get("email"),
-            first_name=data.get("first_name"),
-            last_name=data.get("last_name"),
-            password=password,
+            first_name=user_data["first_name"],
+            last_name=user_data["last_name"],
+            email=user_data["email"],
+            username=user_data["username"],
+            password=hashed_password,
+            is_active=True,
+            is_verified=False
         )
         db.add(user)
         return user
 
     @classmethod
-    def authenticate(cls, db, username_or_email, password):
+    def authenticate(cls, db, username_or_email: str, password: str):
+        """
+        Authenticate a user by username/email and password.
+        
+        Args:
+            db: SQLAlchemy database session
+            username_or_email: Username or email to authenticate
+            password: Password to verify
+            
+        Returns:
+            dict: Authentication result with tokens and user data, or None if authentication fails
+        """
         user = db.query(cls).filter(
-            (cls.username == username_or_email) | (cls.email == username_or_email)
+            or_(cls.username == username_or_email, cls.email == username_or_email)
         ).first()
+
         if not user or not user.verify_password(password):
             return None
-        user.last_login = datetime.utcnow()
-        db.commit()
-        token = cls.create_access_token({"sub": str(user.id)})
+
+        # Update the last_login timestamp
+        user.last_login = utcnow()
+        db.flush()
+
+        # Generate tokens
+        access_token = cls.create_access_token({"sub": str(user.id)})
+        refresh_token = cls.create_refresh_token({"sub": str(user.id)})
+        expires_at = utcnow() + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+
         return {
-            "access_token": token,
+            "access_token": access_token,
+            "refresh_token": refresh_token,
             "token_type": "bearer",
-            "user": user,
+            "expires_at": expires_at,
+            "user": user
         }
 
-    @staticmethod
-    def create_access_token(data: dict, expires_delta: timedelta | None = None) -> str:
-        to_encode = data.copy()
-        expire = datetime.now(timezone.utc) + (
-            expires_delta or timedelta(minutes=30)
-        )
-        to_encode.update({"exp": expire})
-        secret = os.getenv("JWT_SECRET_KEY", "dev-secret-key")
-        return jwt.encode(to_encode, secret, algorithm="HS256")
+    @classmethod
+    def create_access_token(cls, data: dict) -> str:
+        """
+        Create a JWT access token.
+        
+        Args:
+            data: Token payload data
+            
+        Returns:
+            str: JWT access token
+        """
+        from app.auth.jwt import create_token
+        from app.schemas.token import TokenType
+        return create_token(data["sub"], TokenType.ACCESS)
 
-    @staticmethod
-    def verify_token(token: str):
+    @classmethod
+    def create_refresh_token(cls, data: dict) -> str:
+        """
+        Create a JWT refresh token.
+        
+        Args:
+            data: Token payload data
+            
+        Returns:
+            str: JWT refresh token
+        """
+        from app.auth.jwt import create_token
+        from app.schemas.token import TokenType
+        return create_token(data["sub"], TokenType.REFRESH)
+
+    @classmethod
+    def verify_token(cls, token: str):
+        """
+        Verify a JWT token and return the user identifier.
+        
+        Args:
+            token: JWT token to verify
+            
+        Returns:
+            UUID: User ID if token is valid, None otherwise
+        """
+        from app.core.config import settings
+        from jose import jwt, JWTError
         try:
-            secret = os.getenv("JWT_SECRET_KEY", "dev-secret-key")
-            payload = jwt.decode(token, secret, algorithms=["HS256"])
-            subject = payload.get("sub")
-            return uuid.UUID(subject) if subject else None
-        except Exception:
+            payload = jwt.decode(token, settings.JWT_SECRET_KEY, algorithms=[settings.ALGORITHM])
+            sub = payload.get("sub")
+            if sub is None:
+                return None
+            try:
+                return uuid.UUID(sub)
+            except (ValueError, TypeError):
+                return None
+        except JWTError:
             return None
-
-    def __repr__(self):
-        if self.first_name is not None or self.last_name is not None:
-            name = f"{self.first_name or ''} {self.last_name or ''}".strip()
-            return f"<User(name={name}, email={self.email})>"
-        return f"<User(username={self.username}, email={self.email})>"
