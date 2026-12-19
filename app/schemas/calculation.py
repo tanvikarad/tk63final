@@ -271,3 +271,10 @@ class CalculationResponse(CalculationBase):
             }
         }
     )
+
+
+class CalculationStats(BaseModel):
+    """Usage summary for the authenticated user's calculations."""
+
+    total_calculations: int = Field(ge=0)
+    average_operands: float = Field(ge=0)
