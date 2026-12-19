@@ -1,6 +1,10 @@
 import pytest
 import uuid
+from fastapi.testclient import TestClient
 
+from app.auth.dependencies import get_current_active_user
+from app.database import get_db
+from app.main import app
 from app.models.calculation import (
     Calculation,
     Addition,
@@ -8,6 +12,8 @@ from app.models.calculation import (
     Multiplication,
     Division,
 )
+from app.models.user import User
+from tests.conftest import TestingSessionLocal, create_fake_user
 
 # Helper function to create a dummy user_id for testing.
 def dummy_user_id():
@@ -150,3 +156,48 @@ def test_invalid_inputs_for_division():
     division = Division(user_id=dummy_user_id(), inputs=[10])
     with pytest.raises(ValueError, match="Inputs must be a list with at least two numbers."):
         division.get_result()
+
+
+def test_calculation_stats_route_is_user_scoped(db_session, monkeypatch):
+    user = User(**create_fake_user())
+    other_user = User(**create_fake_user())
+    db_session.add_all([user, other_user])
+    db_session.commit()
+
+    def override_current_user():
+        return user
+
+    def override_get_db():
+        session = TestingSessionLocal()
+        try:
+            yield session
+        finally:
+            session.close()
+
+    monkeypatch.setitem(app.dependency_overrides, get_current_active_user, override_current_user)
+    monkeypatch.setitem(app.dependency_overrides, get_db, override_get_db)
+
+    with TestClient(app) as client:
+        empty_stats = client.get("/calculations/stats")
+        assert empty_stats.status_code == 200
+        assert empty_stats.json() == {
+            "total_calculations": 0,
+            "average_operands": 0.0,
+        }
+
+        db_session.add_all(
+            [
+                Calculation.create("addition", user.id, [1, 2]),
+                Calculation.create("addition", user.id, [1, 2, 3]),
+                Calculation.create("addition", other_user.id, [1, 2, 3, 4]),
+            ]
+        )
+        db_session.commit()
+
+        stats = client.get("/calculations/stats")
+
+    assert stats.status_code == 200
+    assert stats.json() == {
+        "total_calculations": 2,
+        "average_operands": 2.5,
+    }

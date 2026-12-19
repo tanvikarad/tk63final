@@ -1,7 +1,10 @@
 import socket
 import subprocess
+import sys
 import time
 import logging
+import os
+from pathlib import Path
 from typing import Generator, Dict, List
 from contextlib import contextmanager
 
@@ -11,6 +14,15 @@ from faker import Faker
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import SQLAlchemyError
 from playwright.sync_api import sync_playwright, Browser, Page
+
+# Keep tests isolated from the application's configured database. The test server
+# subprocess inherits this URL, so both in-process and E2E tests use the same DB.
+test_database_url = os.environ.get("TEST_DATABASE_URL")
+if test_database_url is None:
+    test_database_path = Path(__file__).resolve().parents[1] / ".pytest_cache" / "test.db"
+    test_database_path.parent.mkdir(parents=True, exist_ok=True)
+    test_database_url = f"sqlite:///{test_database_path.as_posix()}"
+os.environ["DATABASE_URL"] = test_database_url
 
 from app.database import Base, get_engine, get_sessionmaker
 from app.models.user import User
@@ -186,7 +198,16 @@ def fastapi_server():
     logger.info(f"Starting FastAPI server on port {base_port}...")
 
     process = subprocess.Popen(
-        ['uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', str(base_port)],
+        [
+            sys.executable,
+            '-m',
+            'uvicorn',
+            'app.main:app',
+            '--host',
+            '127.0.0.1',
+            '--port',
+            str(base_port),
+        ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,

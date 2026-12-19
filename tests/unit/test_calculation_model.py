@@ -45,3 +45,21 @@ def test_factory_rejects_binary_division_by_zero():
 def test_factory_requires_both_binary_operands():
     with pytest.raises(ValueError, match="both a and b"):
         Calculation.create("Add", uuid4(), a=6)
+
+
+def test_summarize_operand_counts_returns_total_and_average():
+    summary = Calculation.summarize_operand_counts([2, 3, 4])
+
+    assert summary == {
+        "total_calculations": 3,
+        "average_operands": 3.0,
+    }
+
+
+def test_summarize_operand_counts_handles_no_calculations():
+    summary = Calculation.summarize_operand_counts([])
+
+    assert summary == {
+        "total_calculations": 0,
+        "average_operands": 0.0,
+    }

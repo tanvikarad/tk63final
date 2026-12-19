@@ -8,72 +8,55 @@ import requests
 # The following decorators and functions define E2E tests for the FastAPI calculator application.
 
 @pytest.mark.e2e
-def test_hello_world(page, fastapi_server):
-    """
-    Test that the homepage displays "Hello World".
+def test_homepage_offers_only_login_and_register(page, fastapi_server):
+    page.goto(fastapi_server)
 
-    This test verifies that when a user navigates to the homepage of the application,
-    the main header (`<h1>`) correctly displays the text "Hello World". This ensures
-    that the server is running and serving the correct template.
-    """
-    # Navigate the browser to the homepage URL of the FastAPI application.
-    page.goto(f'{fastapi_server}/')
-    
-    # Use an assertion to check that the text within the first <h1> tag is exactly "Hello World".
-    # If the text does not match, the test will fail.
-    assert page.inner_text('h1') == 'Hello World'
+    account_navigation = page.get_by_role("navigation", name="Account")
+    expect(account_navigation.get_by_role("link", name="Login")).to_have_attribute(
+        "href", f"{fastapi_server.rstrip('/')}/login"
+    )
+    expect(account_navigation.get_by_role("link", name="Register")).to_have_attribute(
+        "href", f"{fastapi_server.rstrip('/')}/register"
+    )
+    expect(account_navigation.get_by_role("link")).to_have_count(2)
+
+
+def register_and_login(page, fastapi_server):
+    suffix = uuid4().hex[:10]
+    username = f"calculator_{suffix}"
+    password = "SecurePass123!"
+
+    page.goto(f"{fastapi_server.rstrip('/')}/register")
+    page.fill("#username", username)
+    page.fill("#email", f"{username}@example.com")
+    page.fill("#first_name", "Calculator")
+    page.fill("#last_name", "Test")
+    page.fill("#password", password)
+    page.fill("#confirm_password", password)
+    page.locator('#registrationForm button[type="submit"]').click()
+    page.wait_for_url("**/login")
+
+    page.fill("#username", username)
+    page.fill("#password", password)
+    page.locator('#loginForm button[type="submit"]').click()
+    page.wait_for_url("**/dashboard")
 
 @pytest.mark.e2e
 def test_calculator_add(page, fastapi_server):
-    """
-    Test the addition functionality of the calculator.
+    register_and_login(page, fastapi_server)
+    page.fill("#calcInputs", "10, 5")
+    page.locator('#calculationForm button[type="submit"]').click()
 
-    This test simulates a user performing an addition operation using the calculator
-    on the frontend. It fills in two numbers, clicks the "Add" button, and verifies
-    that the result displayed is correct.
-    """
-    # Navigate the browser to the homepage URL of the FastAPI application.
-    page.goto(f'{fastapi_server}/')
-    
-    # Fill in the first number input field (with id 'a') with the value '10'.
-    page.fill('#a', '10')
-    
-    # Fill in the second number input field (with id 'b') with the value '5'.
-    page.fill('#b', '5')
-    
-    # Click the button that has the exact text "Add". This triggers the addition operation.
-    page.click('button:text("Add")')
-    
-    # Use an assertion to check that the text within the result div (with id 'result') is exactly "Result: 15".
-    # This verifies that the addition operation was performed correctly and the result is displayed as expected.
-    expect(page.locator('#result')).to_have_text('Result: 15')
+    expect(page.locator("#successMessage")).to_have_text("Calculation complete: 15")
 
 @pytest.mark.e2e
 def test_calculator_divide_by_zero(page, fastapi_server):
-    """
-    Test the divide by zero functionality of the calculator.
+    register_and_login(page, fastapi_server)
+    page.select_option("#calcType", "division")
+    page.fill("#calcInputs", "10, 0")
+    page.locator('#calculationForm button[type="submit"]').click()
 
-    This test simulates a user attempting to divide a number by zero using the calculator.
-    It fills in the numbers, clicks the "Divide" button, and verifies that the appropriate
-    error message is displayed. This ensures that the application correctly handles invalid
-    operations and provides meaningful feedback to the user.
-    """
-    # Navigate the browser to the homepage URL of the FastAPI application.
-    page.goto(f'{fastapi_server}/')
-    
-    # Fill in the first number input field (with id 'a') with the value '10'.
-    page.fill('#a', '10')
-    
-    # Fill in the second number input field (with id 'b') with the value '0', attempting to divide by zero.
-    page.fill('#b', '0')
-    
-    # Click the button that has the exact text "Divide". This triggers the division operation.
-    page.click('button:text("Divide")')
-    
-    # Use an assertion to check that the text within the result div (with id 'result') is exactly
-    # "Error: Cannot divide by zero!". This verifies that the application handles division by zero
-    # gracefully and displays the correct error message to the user.
-    expect(page.locator('#result')).to_have_text('Error: Cannot divide by zero!')
+    expect(page.locator("#errorMessage")).to_contain_text("Cannot divide by zero")
 
 
 @pytest.mark.e2e
@@ -139,3 +122,39 @@ def test_profile_password_change_and_relogin(page, fastapi_server):
     page.locator('#loginForm button[type="submit"]').click()
     page.wait_for_url("**/dashboard")
     expect(page.locator("#layoutUserWelcome")).to_contain_text(updated_username)
+
+
+@pytest.mark.e2e
+def test_dashboard_usage_summary_updates_after_calculations(page, fastapi_server):
+    suffix = uuid4().hex[:10]
+    username = f"stats_{suffix}"
+    password = "SecurePass123!"
+
+    page.goto(f"{fastapi_server.rstrip('/')}/register")
+    page.fill("#username", username)
+    page.fill("#email", f"{username}@example.com")
+    page.fill("#first_name", "Stats")
+    page.fill("#last_name", "Test")
+    page.fill("#password", password)
+    page.fill("#confirm_password", password)
+    page.locator('#registrationForm button[type="submit"]').click()
+    page.wait_for_url("**/login")
+
+    page.fill("#username", username)
+    page.fill("#password", password)
+    page.locator('#loginForm button[type="submit"]').click()
+    page.wait_for_url("**/dashboard")
+
+    expect(page.locator("#totalCalculations")).to_have_text("0")
+    expect(page.locator("#averageOperands")).to_have_text("0.00")
+
+    page.fill("#calcInputs", "4, 6")
+    page.locator('#calculationForm button[type="submit"]').click()
+    expect(page.locator("#totalCalculations")).to_have_text("1")
+    expect(page.locator("#averageOperands")).to_have_text("2.00")
+
+    page.select_option("#calcType", "multiplication")
+    page.fill("#calcInputs", "2, 3, 4")
+    page.locator('#calculationForm button[type="submit"]').click()
+    expect(page.locator("#totalCalculations")).to_have_text("2")
+    expect(page.locator("#averageOperands")).to_have_text("2.50")
