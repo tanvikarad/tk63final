@@ -27,6 +27,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles  # For serving static files (CSS, JS)
 from fastapi.templating import Jinja2Templates  # For HTML templates
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session  # SQLAlchemy database session
 from sqlalchemy.exc import IntegrityError
 
@@ -36,7 +37,12 @@ import uvicorn  # ASGI server for running FastAPI apps
 from app.auth.dependencies import get_current_active_user  # Authentication dependency
 from app.models.calculation import Calculation  # Database model for calculations
 from app.models.user import User  # Database model for users
-from app.schemas.calculation import CalculationBase, CalculationResponse, CalculationUpdate  # API request/response schemas
+from app.schemas.calculation import (
+    CalculationBase,
+    CalculationResponse,
+    CalculationStats,
+    CalculationUpdate,
+)
 from app.schemas.token import TokenResponse  # API token schema
 from app.schemas.user import (
     PasswordUpdate,
@@ -411,6 +417,20 @@ def list_calculations(
     """
     calculations = db.query(Calculation).filter(Calculation.user_id == current_user.id).all()
     return calculations
+
+
+@app.get("/calculations/stats", response_model=CalculationStats, tags=["calculations"])
+def get_calculation_stats(
+    current_user=Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """Summarize calculation usage for the authenticated user."""
+    operand_counts = (
+        db.query(func.json_array_length(Calculation.inputs))
+        .filter(Calculation.user_id == current_user.id)
+        .all()
+    )
+    return Calculation.summarize_operand_counts([count for (count,) in operand_counts])
 
 
 # Read / Retrieve a Specific Calculation by ID
