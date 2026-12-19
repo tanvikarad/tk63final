@@ -28,6 +28,17 @@
   </div>
 </div>
 
+<section aria-label="Usage summary" class="grid grid-cols-1 gap-4 mb-6 sm:grid-cols-2">
+  <div class="rounded-lg border border-gray-100 bg-white p-5 shadow">
+    <h2 class="text-sm font-medium uppercase tracking-wide text-gray-500">Total calculations</h2>
+    <p id="totalCalculations" class="mt-2 text-3xl font-bold text-blue-700" aria-live="polite">—</p>
+  </div>
+  <div class="rounded-lg border border-gray-100 bg-white p-5 shadow">
+    <h2 class="text-sm font-medium uppercase tracking-wide text-gray-500">Average operands</h2>
+    <p id="averageOperands" class="mt-2 text-3xl font-bold text-blue-700" aria-live="polite">—</p>
+  </div>
+</section>
+
 <!-- New Calculation Card -->
 <div 
   class="bg-white shadow-lg rounded-lg mb-6 p-6 
@@ -224,8 +235,35 @@ document.addEventListener('DOMContentLoaded', function() {
     successAlert.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
 
+  async function loadCalculationStats() {
+    try {
+      const response = await fetch('/calculations/stats', {
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+
+      if (!response.ok) {
+        if (response.status === 401) {
+          localStorage.clear();
+          window.location.href = '/login';
+          return;
+        }
+        throw new Error('Failed to load usage summary');
+      }
+
+      const stats = await response.json();
+      document.getElementById('totalCalculations').textContent = stats.total_calculations;
+      document.getElementById('averageOperands').textContent =
+        Number(stats.average_operands).toFixed(2);
+    } catch (err) {
+      document.getElementById('totalCalculations').textContent = '—';
+      document.getElementById('averageOperands').textContent = '—';
+      showError(err.message || 'Error loading usage summary');
+    }
+  }
+
   // Load the calculations from the API
   async function loadCalculations() {
+    loadCalculationStats();
     try {
       const tableBody = document.getElementById('calculationsTable');
       // Show loading indicator
@@ -452,7 +490,21 @@ document.addEventListener('DOMContentLoaded', function() {
         }
         
         const errorData = await response.json();
-        throw new Error(errorData.detail || 'Failed to create calculation');
+        const detail = errorData.detail;
+        const validationMessages = Array.isArray(detail)
+          ? detail
+              .map(issue => issue?.msg)
+              .filter(message => typeof message === 'string')
+          : [];
+        const errorMessage =
+          typeof detail === 'string'
+            ? detail
+            : validationMessages.length
+              ? validationMessages.join('; ')
+              : typeof detail?.error === 'string'
+                ? detail.error
+                : 'Failed to create calculation';
+        throw new Error(errorMessage);
       }
       
       // Get the created calculation data
