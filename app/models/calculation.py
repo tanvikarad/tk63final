@@ -14,14 +14,18 @@ These models are designed for a calculator application that supports
 basic mathematical operations: addition, subtraction, multiplication, and division.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 import uuid
-from typing import List
+from typing import Optional, Sequence
 from sqlalchemy import Column, String, DateTime, ForeignKey, JSON, Float
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship, declared_attr
-from sqlalchemy.ext.declarative import declared_attr
 from app.database import Base
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
 
 class AbstractCalculation:
     """
@@ -35,7 +39,7 @@ class AbstractCalculation:
     algorithm in a method, deferring some steps to subclasses.
     """
     
-    @declared_attr
+    @declared_attr.directive
     def __tablename__(cls):
         """
         Defines the table name for all calculation types.
@@ -125,7 +129,7 @@ class AbstractCalculation:
         """
         return Column(
             DateTime, 
-            default=datetime.utcnow,
+            default=utcnow,
             nullable=False
         )
 
@@ -138,8 +142,8 @@ class AbstractCalculation:
         """
         return Column(
             DateTime, 
-            default=datetime.utcnow,
-            onupdate=datetime.utcnow,
+            default=utcnow,
+            onupdate=utcnow,
             nullable=False
         )
 
@@ -154,7 +158,15 @@ class AbstractCalculation:
         return relationship("User", back_populates="calculations")
 
     @classmethod
-    def create(cls, calculation_type: str, user_id: uuid.UUID, inputs: List[float]) -> "Calculation":
+    def create(
+        cls,
+        calculation_type: str,
+        user_id: uuid.UUID,
+        inputs: Optional[Sequence[float]] = None,
+        *,
+        a: Optional[float] = None,
+        b: Optional[float] = None,
+    ) -> "Calculation":
         """
         Factory method to create calculation instances of the appropriate type.
         
@@ -163,9 +175,11 @@ class AbstractCalculation:
         class to instantiate.
         
         Args:
-            calculation_type: The type of calculation to create (e.g., "addition")
+            calculation_type: The type of calculation to create (e.g., "addition" or "Add")
             user_id: The UUID of the user who owns this calculation
             inputs: List of numeric inputs for the calculation
+            a: First operand for binary calculations
+            b: Second operand for binary calculations
             
         Returns:
             An instance of the appropriate Calculation subclass
@@ -179,10 +193,42 @@ class AbstractCalculation:
             'multiplication': Multiplication,
             'division': Division,
         }
-        calculation_class = calculation_classes.get(calculation_type.lower())
+        aliases = {
+            "add": "addition",
+            "sub": "subtraction",
+            "multiply": "multiplication",
+            "divide": "division",
+        }
+        normalized_type = calculation_type.strip().lower()
+        normalized_type = aliases.get(normalized_type, normalized_type)
+        calculation_class = calculation_classes.get(normalized_type)
         if not calculation_class:
             raise ValueError(f"Unsupported calculation type: {calculation_type}")
-        return calculation_class(user_id=user_id, inputs=inputs)
+
+        binary_operands_provided = a is not None or b is not None
+        if inputs is None:
+            if a is None or b is None:
+                raise ValueError("Binary calculations require both a and b")
+            inputs = [a, b]
+        elif binary_operands_provided:
+            raise ValueError("Provide either inputs or both a and b")
+        else:
+            inputs = list(inputs)
+
+        calculation = calculation_class(user_id=user_id, inputs=inputs)
+        if binary_operands_provided:
+            calculation.result = calculation.get_result()
+        return calculation
+
+    @property
+    def a(self) -> Optional[float]:
+        """First operand for callers using the binary factory interface."""
+        return self.inputs[0] if self.inputs else None
+
+    @property
+    def b(self) -> Optional[float]:
+        """Second operand for callers using the binary factory interface."""
+        return self.inputs[1] if len(self.inputs) > 1 else None
 
     def get_result(self) -> float:
         """
@@ -224,6 +270,20 @@ class Calculation(Base, AbstractCalculation):
         "polymorphic_identity": "calculation",
         #"with_polymorphic": "*"  # Eager load all subclass columns (commented out)
     }
+
+    @staticmethod
+    def summarize_operand_counts(operand_counts: Sequence[int]) -> dict[str, int | float]:
+        total_calculations = len(operand_counts)
+        average_operands = (
+            round(sum(operand_counts) / total_calculations, 2)
+            if total_calculations
+            else 0.0
+        )
+        return {
+            "total_calculations": total_calculations,
+            "average_operands": average_operands,
+        }
+
 
 class Addition(Calculation):
     """
